@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="14dp" android:gravity="center_vertical"
+    android:background="@drawable/wbg">
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="bottom">
+        <TextView android:id="@+id/w_days" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold"/>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="6dp" android:layout_marginBottom="6dp"
+            android:text="gün seri" android:textColor="#64D2FF" android:textSize="14sp"/>
+    </LinearLayout>
+    <TextView android:id="@+id/w_tasks" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="#B0B8D0" android:textSize="13sp"/>
+    <TextView android:id="@+id/w_quote" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:maxLines="2" android:ellipsize="end"
+        android:textColor="#80FFFFFF" android:textSize="11sp" android:textStyle="italic"/>
+</LinearLayout>
