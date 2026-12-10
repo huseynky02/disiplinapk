@@ -1,5 +1,15 @@
 package com.disiplin.app
 
+import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -59,7 +69,7 @@ import java.time.format.TextStyle as DowStyle
 import java.util.Locale
 
 @Composable
-fun HomeScreen(goTasks: () -> Unit) {
+fun HomeScreen(goTasks: () -> Unit, onTracker: (Long) -> Unit) {
     Store.rev.intValue
     val p = LocalPal.current
     val today = LocalDate.now().toEpochDay()
@@ -67,6 +77,7 @@ fun HomeScreen(goTasks: () -> Unit) {
     val done = tasks.count { Store.isDone(today, it.id) }
     var shift by remember { mutableIntStateOf(0) }
     val dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", TR)).uppercase(TR)
+    val identity = Store.str("identity")
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -77,13 +88,27 @@ fun HomeScreen(goTasks: () -> Unit) {
             Column(Modifier.padding(top = 8.dp)) {
                 T(dateStr, 13, FontWeight.SemiBold, p.sub)
                 T(Coach.greeting(LocalTime.now().hour, Store.str("name")), 32, FontWeight.Bold)
+                if (identity.isNotBlank()) T(identity, 15, FontWeight.Medium, p.accent, Modifier.padding(top = 2.dp))
             }
         }
         item { HeroCard() }
         item { QuoteCard(Coach.quoteOfDay(today + shift)) { shift++ } }
         item { TodayCard(tasks, done, today, goTasks) }
+        item { TrackersStrip(onTracker) }
         item { MicroCard(today) }
         item { MoodCard(today) }
+        item { JournalCard() }
+        item {
+            Card2(onClick = { UiState.progress = true }, pad = 16) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T("İlerleme ve istatistikler", 17, FontWeight.SemiBold)
+                        T("Haftalık grafik, ruh hali, kilometre taşları", 13, c = p.sub)
+                    }
+                    T("›", 24, c = p.sub)
+                }
+            }
+        }
         item { SosCard() }
     }
 }
@@ -91,18 +116,15 @@ fun HomeScreen(goTasks: () -> Unit) {
 @Composable
 fun HeroCard() {
     val p = LocalPal.current
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
-    Store.rev.intValue
-    val ms = (now - Store.start).coerceAtLeast(0L)
-    val d = Duration.ofMillis(ms)
-    val days = d.toDays().toInt()
+    val ctx = LocalContext.current
+    val days = Store.days()
     val next = Coach.nextMilestone(days)
     val prev = Coach.prevMilestone(days)
-    val frac = if (next == null) 1f else ((ms / 86_400_000f) - prev) / (next - prev)
+    val frac = if (next == null) 1f else (days - prev).toFloat() / (next - prev)
+    val hasTasks = Store.tasks().isNotEmpty()
     Card2 {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Ring(frac, 132.dp, 12.dp, p.accent, p.card2) {
+            Ring(frac, 124.dp, 12.dp, p.accent, p.card2) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     T("$days", 44, FontWeight.Bold)
                     T("gün", 14, c = p.sub)
@@ -110,13 +132,59 @@ fun HeroCard() {
             }
             Gw(18)
             Column(Modifier.weight(1f)) {
-                T("MEVCUT SERİ", 12, FontWeight.Bold, p.sub)
-                T("%02d:%02d:%02d".format(d.toHours() % 24, d.toMinutes() % 60, d.seconds % 60), 30, FontWeight.Bold)
+                T("DİSİPLİN SERİSİ", 12, FontWeight.Bold, p.sub)
+                T(if (hasTasks) "Tüm görevleri tamamladığın ardışık gün" else "Görev ekleyerek serini başlat", 14, c = p.sub)
                 Gap(8)
-                if (next != null) T("Sıradaki: ${Coach.milestoneName(next)} · ${next - days} gün kaldı", 14, c = p.sub)
-                else T("Tüm hedefleri aştın 🏆", 14, c = p.sub)
-                T("En uzun seri: ${Duration.ofMillis(Store.best()).toDays()} gün", 14, c = p.sub)
+                if (next != null) T("Sıradaki: ${Coach.milestoneName(next)} · ${next - days} gün kaldı", 14, FontWeight.Medium)
+                else T("Tüm hedefleri aştın 🏆", 14, FontWeight.Medium)
+                T("En uzun seri: ${Store.bestDiscipline()} gün", 13, c = p.sub)
             }
+        }
+        Gap(12)
+        SoftButton("Paylaş") {
+            val th = themeById(Store.str("theme", "auto"))
+            Share.card(ctx, th.res, th.accent.toArgb(), "$days", "gün disiplin serisi", "Her gün bir adım daha")
+        }
+    }
+}
+
+@Composable
+fun TrackersStrip(onTracker: (Long) -> Unit) {
+    Store.rev.intValue
+    val p = LocalPal.current
+    val l = Store.trackers()
+    if (l.isEmpty()) return
+    val stealth = Store.bool("stealth", false)
+    Card2 {
+        T("Sayaçlar", 20, FontWeight.Bold)
+        l.forEach { t ->
+            val d = ((System.currentTimeMillis() - t.start) / 86_400_000L).toInt()
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable { onTracker(t.id) }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (stealth) "🎯" else t.emoji, fontSize = 24.sp)
+                Gw(12)
+                T(t.name, 17, FontWeight.Medium, m = Modifier.weight(1f), maxLines = 1)
+                T("$d gün", 17, FontWeight.Bold, p.accent)
+                T("  ›", 20, c = p.sub)
+            }
+        }
+    }
+}
+
+@Composable
+fun JournalCard() {
+    val p = LocalPal.current
+    val evening = LocalTime.now().hour >= 18
+    Card2(onClick = { UiState.journal = true }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T(if (evening) "Akşam günlüğü zamanı" else "Günlük", 17, FontWeight.SemiBold)
+                T("3 kısa soruyla günü kapat", 13, c = p.sub)
+            }
+            T("✍️", 28)
         }
     }
 }
@@ -168,7 +236,7 @@ fun TodayCard(tasks: List<Task>, done: Int, today: Long, goTasks: () -> Unit) {
                     Gw(12)
                     Column(Modifier.weight(1f)) {
                         T(t.title, 17, maxLines = 1)
-                        T("%02d:%02d".format(t.h, t.m), 12, c = p.sub)
+                        T(if (Store.taskStreak(t) >= 2) "🔥 ${Store.taskStreak(t)} gün" else "Bekliyor", 12, c = p.sub)
                     }
                 }
             }
@@ -290,6 +358,8 @@ fun SosScreen(onClose: () -> Unit) {
                 else reasons.joinToString("\n") { "• $it" }
             )
             Gap(12)
+            val letter = Store.str("letter")
+            if (letter.isNotBlank()) { SosBox("Kendime mektup", letter); Gap(12) }
             SosBox("Ortamı değiştir", "Ayağa kalk, bir bardak su iç, başka bir odaya geç ya da kısa bir yürüyüşe çık.")
             Gap(20)
             BigButton("Atlattım 💪", Color(0xFF30D158)) { Store.addWin(); onClose() }

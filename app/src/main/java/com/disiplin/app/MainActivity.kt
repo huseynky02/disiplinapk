@@ -5,8 +5,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -66,6 +77,8 @@ import java.time.format.TextStyle as DowStyle
 import java.util.Locale
 
 class MainActivity : FragmentActivity() {
+    private var stoppedAt = 0L
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         enableEdgeToEdge()
@@ -75,47 +88,68 @@ class MainActivity : FragmentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         Alarms.scheduleAll(this)
+        Notifs.ongoing(this)
+        Notifs.pinned(this)
         handle(intent)
         addOnNewIntentListener { handle(it) }
         setContent { DisiplinTheme { App() } }
     }
 
     private fun handle(i: Intent?) {
-        if (i?.getBooleanExtra("sos", false) == true) {
-            UiState.sos = true
-            i.removeExtra("sos")
-        }
+        if (i == null) return
+        if (i.getBooleanExtra("sos", false)) { UiState.sos = true; i.removeExtra("sos") }
+        if (i.getBooleanExtra("journal", false)) { UiState.journal = true; i.removeExtra("journal") }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Store.bool("app_lock", false) && Store.hasPin() && System.currentTimeMillis() - stoppedAt > 15_000L)
+            UiState.appLocked = true
     }
 
     override fun onStop() {
         super.onStop()
+        stoppedAt = System.currentTimeMillis()
         Store.lockVault()
     }
 }
 
 @Composable
 fun App() {
+    Store.rev.intValue
     val p = LocalPal.current
+    val act = LocalContext.current as? Activity
+    val stealth = Store.bool("stealth", false)
+    SideEffect {
+        if (stealth) act?.window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        else act?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    if (UiState.appLocked) { AppLockScreen(); return }
+
     var tab by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Note?>(null) }
     var vault by remember { mutableStateOf(false) }
+    var tracker by remember { mutableStateOf<Long?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = p.bg,
+            containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
             bottomBar = { TabBar(tab) { tab = it } }
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when (tab) {
-                    0 -> HomeScreen(goTasks = { tab = 1 })
+                    0 -> HomeScreen(goTasks = { tab = 1 }, onTracker = { tracker = it })
                     1 -> TasksScreen()
-                    2 -> ProgressScreen()
+                    2 -> TrackersScreen(onOpen = { tracker = it })
                     3 -> NotesScreen(onEdit = { editing = it }, onVault = { vault = true })
                     else -> SettingsScreen()
                 }
             }
         }
+        tracker?.let { id -> TrackerDetail(id) { tracker = null } }
+        if (UiState.progress) ProgressScreen { UiState.progress = false }
+        if (UiState.journal) JournalScreen { UiState.journal = false }
         if (vault) VaultScreen(onClose = { vault = false }, onEdit = { editing = it })
         editing?.let { n -> NoteEditor(n) { editing = null } }
         if (UiState.sos) SosScreen { UiState.sos = false }
@@ -128,11 +162,11 @@ fun TabBar(sel: Int, onSel: (Int) -> Unit) {
     val items = listOf(
         "Ana Sayfa" to Icons.Filled.Home,
         "Görevler" to Icons.Filled.CheckCircle,
-        "İlerleme" to Icons.Filled.DateRange,
+        "Sayaçlar" to Icons.Filled.Star,
         "Notlar" to Icons.Filled.Edit,
         "Ayarlar" to Icons.Filled.Settings
     )
-    NavigationBar(containerColor = p.card.copy(alpha = 0.97f)) {
+    NavigationBar(containerColor = p.bar) {
         items.forEachIndexed { i, (n, ic) ->
             NavigationBarItem(
                 selected = sel == i, onClick = { onSel(i) },

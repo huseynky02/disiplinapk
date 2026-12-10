@@ -1,5 +1,15 @@
 package com.disiplin.app
 
+import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -62,10 +72,10 @@ import java.util.Locale
 fun TasksScreen() {
     Store.rev.intValue
     val p = LocalPal.current
-    val ctx = LocalContext.current
     val today = LocalDate.now().toEpochDay()
     val list = Store.tasks()
     val done = list.count { Store.isDone(today, it.id) }
+    val cur = Store.currentTask()
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Task?>(null) }
 
@@ -75,13 +85,20 @@ fun TasksScreen() {
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item { LargeTitle("Görevler", if (list.isEmpty()) "Günlük rutinini oluştur" else "Bugün $done/${list.size} tamamlandı") }
+            item { LargeTitle("Görevler", if (list.isEmpty()) "Her gün tekrarlanan rutinin" else "Bugün $done/${list.size} tamamlandı") }
             if (list.isEmpty()) {
                 item {
                     Card2 {
                         T("İlk görevini ekle", 18, FontWeight.Bold)
                         Gap(4)
-                        T("Her görev için bir saat seç. Zamanı gelince akıllı bildirim alırsın; bildirimden tek dokunuşla tamamlayabilir veya erteleyebilirsin.", 14, c = p.sub)
+                        T("Görevler her gün sırayla tekrarlanır. Sıradaki görev bildirim çubuğunda kalıcı görünür; bildirimden 'Yaptım' dediğinde bir sonraki gelir.", 14, c = p.sub)
+                    }
+                }
+            } else {
+                item {
+                    Card2(bg = p.accent.copy(alpha = 0.18f), pad = 14) {
+                        T("ŞİMDİ", 12, FontWeight.Bold, p.accent)
+                        T(cur?.title ?: "Bugünkü görevlerin hepsi tamam 🎉", 20, FontWeight.Bold)
                     }
                 }
             }
@@ -95,7 +112,7 @@ fun TasksScreen() {
                         Column(Modifier.weight(1f)) {
                             T(t.title, 17, FontWeight.Medium, if (isDone) p.sub else p.text,
                                 deco = if (isDone) TextDecoration.LineThrough else null)
-                            T("%02d:%02d".format(t.h, t.m) + if (streak >= 2) " · 🔥 $streak gün" else "", 13, c = p.sub)
+                            T(if (streak >= 2) "🔥 $streak gündür aksatmadın" else if (isDone) "Bugün tamam" else "Bekliyor", 13, c = p.sub)
                         }
                     }
                 }
@@ -104,38 +121,32 @@ fun TasksScreen() {
         Fab(Modifier.align(Alignment.BottomEnd).padding(20.dp)) { adding = true }
     }
 
-    if (adding) TaskDialog(null, { adding = false }, { title, h, m ->
-        Store.addTask(title, h, m); adding = false
-    }, null)
+    if (adding) TaskDialog(null, { adding = false }, { title -> Store.addTask(title); adding = false }, null, null)
     editing?.let { t ->
-        TaskDialog(t, { editing = null }, { title, h, m -> Store.updateTask(t.id, title, h, m); editing = null },
-            { Store.delTask(t.id); editing = null })
+        TaskDialog(t, { editing = null }, { title -> Store.updateTask(t.id, title); editing = null },
+            { Store.delTask(t.id); editing = null }, { dir -> Store.moveTask(t.id, dir) })
     }
 }
 
 @Composable
-fun TaskDialog(init: Task?, onDismiss: () -> Unit, onSave: (String, Int, Int) -> Unit, onDelete: (() -> Unit)?) {
+fun TaskDialog(
+    init: Task?, onDismiss: () -> Unit, onSave: (String) -> Unit,
+    onDelete: (() -> Unit)?, onMove: ((Int) -> Unit)?
+) {
     val p = LocalPal.current
-    val ctx = LocalContext.current
     var title by remember { mutableStateOf(init?.title ?: "") }
-    var hh by remember { mutableIntStateOf(init?.h ?: 9) }
-    var mm by remember { mutableIntStateOf(init?.m ?: 0) }
     AlertDialog(
-        onDismissRequest = onDismiss, shape = RoundedCornerShape(26.dp), containerColor = p.card,
+        onDismissRequest = onDismiss, shape = RoundedCornerShape(26.dp), containerColor = p.solid,
         title = { T(if (init == null) "Yeni görev" else "Görevi düzenle", 20, FontWeight.Bold) },
         text = {
             Column {
                 Field(title, { title = it }, "Ne yapacaksın?")
-                Gap(12)
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.card2)
-                        .clickable {
-                            android.app.TimePickerDialog(ctx, { _, a, b -> hh = a; mm = b }, hh, mm, true).show()
-                        }.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    T("Hatırlatma saati", 17, m = Modifier.weight(1f))
-                    T("%02d:%02d".format(hh, mm), 17, FontWeight.SemiBold, p.accent)
+                if (onMove != null) {
+                    Gap(14)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SoftButton("↑ Yukarı") { onMove(-1) }
+                        SoftButton("↓ Aşağı") { onMove(1) }
+                    }
                 }
                 if (onDelete != null) {
                     Gap(14)
@@ -144,7 +155,7 @@ fun TaskDialog(init: Task?, onDismiss: () -> Unit, onSave: (String, Int, Int) ->
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (title.isNotBlank()) onSave(title.trim(), hh, mm) }) {
+            TextButton(onClick = { if (title.isNotBlank()) onSave(title.trim()) }) {
                 T("Kaydet", 17, FontWeight.SemiBold, p.accent)
             }
         },
@@ -161,24 +172,27 @@ fun Tile(m: Modifier, value: String, label: String) {
 }
 
 @Composable
-fun ProgressScreen() {
+fun ProgressScreen(onClose: () -> Unit) {
     Store.rev.intValue
     val p = LocalPal.current
     val today = LocalDate.now().toEpochDay()
     var ask by remember { mutableStateOf(false) }
     val days = Store.days()
-    val bestDays = (Store.best() / 86_400_000L).toInt()
+    val bestDays = Store.bestDiscipline()
     val tasks = Store.tasks()
+    BackHandler(onBack = onClose)
 
+    Overlay {
     LazyColumn(
-        Modifier.fillMaxSize().statusBarsPadding(),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item { T("Kapat", 17, FontWeight.SemiBold, p.accent, Modifier.clickable(onClick = onClose).padding(vertical = 8.dp)) }
         item { LargeTitle("İlerleme") }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile(Modifier.weight(1f), "$days", "Güncel seri")
+                Tile(Modifier.weight(1f), "$days", "Disiplin serisi")
                 Tile(Modifier.weight(1f), "$bestDays", "En uzun seri")
                 Tile(Modifier.weight(1f), "${Store.winCount()}", "Atlatılan dürtü")
             }
@@ -251,7 +265,7 @@ fun ProgressScreen() {
                 Card2 {
                     T("Görev istatistikleri", 20, FontWeight.Bold)
                     tasks.forEach { t ->
-                        val r = Store.stats(t)
+                        val r = Store.taskStats(t)
                         val tot = r.first + r.second
                         Gap(14)
                         T(t.title, 16, FontWeight.SemiBold)
@@ -266,17 +280,6 @@ fun ProgressScreen() {
                 }
             }
         }
-        item {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                T("Seriyi sıfırla", 16, FontWeight.Medium, p.red, Modifier.clickable { ask = true }.padding(12.dp))
-            }
-        }
     }
-    if (ask) AlertDialog(
-        onDismissRequest = { ask = false }, shape = RoundedCornerShape(26.dp), containerColor = p.card,
-        title = { T("Seri sıfırlansın mı?", 20, FontWeight.Bold) },
-        text = { T("Bu bir son değil, yeni bir başlangıç. Mevcut serin geçmişe kaydedilir ve en uzun serin korunur.", 15, c = p.sub) },
-        confirmButton = { TextButton({ Store.reset(); ask = false }) { T("Sıfırla", 17, FontWeight.SemiBold, p.red) } },
-        dismissButton = { TextButton({ ask = false }) { T("Vazgeç", 17, c = p.accent) } }
-    )
+    }
 }

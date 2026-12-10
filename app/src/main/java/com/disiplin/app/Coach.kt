@@ -102,15 +102,21 @@ object Coach {
         else -> "Harika! Bu hissi hatırla; zor günlerde sana yol gösterir."
     }
 
-    /** (başlık, gövde) */
-    fun taskNudge(title: String, streak: Int, missedYesterday: Boolean, day: Long): Pair<String, String> {
-        val heads = listOf("Şimdi tam zamanı", "Küçük bir adım", "Sözünü tut", "Sadece başla")
-        val head = heads[Math.floorMod(day + title.hashCode(), heads.size.toLong()).toInt()]
-        val body = when {
-            streak >= 2 -> "$title · $streak gündür aksatmadın, zinciri bozma."
-            missedYesterday -> "$title · Dün kaçtı, bugün telafi edelim."
-            else -> "$title · 2 dakikayla başla, gerisi gelir."
-        }
-        return head to body
+    val triggers = listOf(
+        "Stres", "Sıkıntı", "Yalnızlık", "Gece / yatakta", "Telefon / sosyal medya",
+        "Yorgunluk", "Kızgınlık", "Alışkanlık", "Diğer"
+    )
+
+    val templates = listOf("NoFap" to "🛡️", "Sigara" to "🚭", "Şeker" to "🍬", "Sosyal medya" to "📵", "Özel sayaç" to "⏳")
+
+    fun milestoneNote(n: Int): String = when {
+        n >= 365 -> "Bir yıl. Artık bu senin yaşam tarzın."
+        n >= 180 -> "Yarım yıl boyunca sözünü tuttun."
+        n >= 90 -> "Üç ay: ciddi bir dönüşüm."
+        n >= 30 -> "Bir ay boyunca her gün seçim yaptın."
+        n >= 14 -> "İki hafta. Alışkanlık gevşemeye başlıyor."
+        n >= 7 -> "İlk hafta çoğu kişi için en zorudur. Başardın."
+        n >= 3 -> "İlk günlerin en zorudur. Buradasın."
+        else -> "İlk adım atıldı."
     }
 }

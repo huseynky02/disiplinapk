@@ -1,5 +1,15 @@
 package com.disiplin.app
 
+import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -62,28 +72,91 @@ val TR: Locale = Locale.forLanguageTag("tr-TR")
 
 class Pal(
     val dark: Boolean, val bg: Color, val card: Color, val card2: Color, val text: Color,
-    val sub: Color, val accent: Color, val green: Color, val orange: Color, val red: Color, val sep: Color
+    val sub: Color, val accent: Color, val green: Color, val orange: Color, val red: Color, val sep: Color,
+    val solid: Color, val bar: Color, val image: Int?
 )
 
 val LightPal = Pal(
     false, Color(0xFFF2F2F7), Color.White, Color(0xFFF2F2F7), Color.Black, Color(0xFF8E8E93),
-    Color(0xFF007AFF), Color(0xFF34C759), Color(0xFFFF9500), Color(0xFFFF3B30), Color(0x333C3C43)
+    Color(0xFF007AFF), Color(0xFF34C759), Color(0xFFFF9500), Color(0xFFFF3B30), Color(0x333C3C43),
+    Color.White, Color(0xF8FFFFFF), null
 )
 val DarkPal = Pal(
     true, Color.Black, Color(0xFF1C1C1E), Color(0xFF2C2C2E), Color.White, Color(0xFF8E8E93),
-    Color(0xFF0A84FF), Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A), Color(0x59545458)
+    Color(0xFF0A84FF), Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A), Color(0x59545458),
+    Color(0xFF1C1C1E), Color(0xF71C1C1E), null
 )
 val LocalPal = staticCompositionLocalOf { LightPal }
 
+class AppTheme(val id: String, val name: String, val res: Int?, val accent: Color)
+
+val THEMES = listOf(
+    AppTheme("auto", "Sistem", null, Color(0xFF0A84FF)),
+    AppTheme("aurora", "Aurora", R.drawable.theme_aurora, Color(0xFF5EEAD4)),
+    AppTheme("mountains", "Dağ Alacası", R.drawable.theme_mountains, Color(0xFFFF9F6B)),
+    AppTheme("desert", "Çöl Güneşi", R.drawable.theme_desert, Color(0xFFFFB454)),
+    AppTheme("ocean", "Gece Denizi", R.drawable.theme_ocean, Color(0xFF64D2FF)),
+    AppTheme("forest", "Orman Sisi", R.drawable.theme_forest, Color(0xFF7EE787)),
+    AppTheme("city", "Şehir Gecesi", R.drawable.theme_city, Color(0xFFC084FC)),
+    AppTheme("galaxy", "Galaksi", R.drawable.theme_galaxy, Color(0xFF818CF8)),
+    AppTheme("synth", "Synthwave", R.drawable.theme_synthwave, Color(0xFFFF4FD8)),
+    AppTheme("sakura", "Sakura", R.drawable.theme_sakura, Color(0xFFFF8FB8)),
+    AppTheme("rain", "Yağmur", R.drawable.theme_rain, Color(0xFF7DD3FC)),
+    AppTheme("lavender", "Lavanta", R.drawable.theme_lavender, Color(0xFFA78BFA)),
+    AppTheme("topo", "Topografya", R.drawable.theme_topo, Color(0xFF34D399))
+)
+
+val LOGOS = listOf(
+    R.drawable.logo0_fg, R.drawable.logo1_fg, R.drawable.logo2_fg, R.drawable.logo3_fg,
+    R.drawable.logo4_fg, R.drawable.logo5_fg, R.drawable.logo6_fg, R.drawable.logo7_fg
+)
+val LABELS = listOf("Disiplin", "Notlar", "Takvim")
+
+fun themeById(id: String): AppTheme = THEMES.firstOrNull { it.id == id } ?: THEMES[0]
+
+fun palFor(t: AppTheme, sysDark: Boolean): Pal {
+    val r = t.res ?: return if (sysDark) DarkPal else LightPal
+    return Pal(
+        true, Color.Transparent, Color(0xA6101420), Color(0x2EFFFFFF), Color.White, Color(0xFFC3CAD8),
+        t.accent, Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF6B63), Color(0x40FFFFFF),
+        Color(0xFF151A2A), Color(0xE60C1020), r
+    )
+}
+
+@Composable
+fun Backdrop() {
+    val p = LocalPal.current
+    val img = p.image
+    if (img != null) {
+        Image(painterResource(img), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Color(0x59000000)))
+    } else {
+        Box(Modifier.fillMaxSize().background(p.bg))
+    }
+}
+
 @Composable
 fun DisiplinTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val p = if (dark) DarkPal else LightPal
-    val cs = if (dark) darkColorScheme(primary = p.accent, background = p.bg, surface = p.card, onSurface = p.text, onBackground = p.text)
-    else lightColorScheme(primary = p.accent, background = p.bg, surface = p.card, onSurface = p.text, onBackground = p.text)
-    CompositionLocalProvider(LocalPal provides p) {
+    Store.rev.intValue
+    val sysDark = isSystemInDarkTheme()
+    val p = palFor(themeById(Store.str("theme", "auto")), sysDark)
+    val cs = if (p.dark) darkColorScheme(primary = p.accent, surface = p.solid, onSurface = p.text)
+    else lightColorScheme(primary = p.accent, surface = p.solid, onSurface = p.text)
+    val view = LocalView.current
+    SideEffect {
+        val w = (view.context as? Activity)?.window
+        if (w != null) {
+            val c = WindowCompat.getInsetsController(w, view)
+            c.isAppearanceLightStatusBars = !p.dark
+            c.isAppearanceLightNavigationBars = !p.dark
+        }
+    }
+    CompositionLocalProvider(LocalPal provides p, LocalContentColor provides p.text) {
         MaterialTheme(colorScheme = cs) {
-            Surface(Modifier.fillMaxSize(), color = p.bg) { content() }
+            Box(Modifier.fillMaxSize()) {
+                Backdrop()
+                content()
+            }
         }
     }
 }
@@ -221,8 +294,10 @@ fun Modifier.blockTouches(): Modifier = pointerInput(Unit) { detectTapGestures {
 
 @Composable
 fun Overlay(content: @Composable BoxScope.() -> Unit) {
-    val p = LocalPal.current
-    Box(Modifier.fillMaxSize().background(p.bg).blockTouches(), content = content)
+    Box(Modifier.fillMaxSize().blockTouches()) {
+        Backdrop()
+        content()
+    }
 }
 
 fun fmtDate(ms: Long): String =

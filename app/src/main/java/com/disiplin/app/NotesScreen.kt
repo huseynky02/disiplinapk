@@ -1,5 +1,15 @@
 package com.disiplin.app
 
+import android.app.Activity
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -117,14 +127,19 @@ fun NoteEditor(init: Note, onClose: () -> Unit) {
     var t by remember(init) { mutableStateOf(init.title) }
     var b by remember(init) { mutableStateOf(init.body) }
     var lock by remember(init) { mutableStateOf(init.locked) }
+    var pin by remember(init) { mutableStateOf(init.id != 0L && Store.pinnedNote() == init.id) }
     var askDel by remember { mutableStateOf(false) }
 
     fun finish() {
         if (t.isBlank() && b.isBlank()) {
             if (init.id != 0L) Store.delNote(init.id)
-        } else if (!Store.saveNote(Note(init.id, t.trim(), b, lock))) {
-            Toast.makeText(ctx, "Not kaydedilemedi", Toast.LENGTH_LONG).show()
-            return
+        } else {
+            val id = Store.saveNote(Note(init.id, t.trim(), b, lock))
+            if (id < 0) {
+                Toast.makeText(ctx, "Not kaydedilemedi", Toast.LENGTH_LONG).show()
+                return
+            }
+            if (pin && !lock) Store.setPinnedNote(id) else if (Store.pinnedNote() == id) Store.setPinnedNote(0L)
         }
         onClose()
     }
@@ -155,18 +170,113 @@ fun NoteEditor(init: Note, onClose: () -> Unit) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Field(b, { b = it }, "Yazmaya başla…", singleLine = false, minLines = 12, boxed = false)
             }
+            if (!lock) SwitchRow("Bildirime sabitle", "Notu bildirim çubuğunda göster", pin) { pin = it }
             if (init.id != 0L) {
                 T("Notu sil", 16, c = p.red, m = Modifier.clickable { askDel = true }.padding(12.dp))
             }
         }
     }
     if (askDel) AlertDialog(
-        onDismissRequest = { askDel = false }, shape = RoundedCornerShape(26.dp), containerColor = p.card,
+        onDismissRequest = { askDel = false }, shape = RoundedCornerShape(26.dp), containerColor = p.solid,
         title = { T("Not silinsin mi?", 20, FontWeight.Bold) },
         text = { T("Bu işlem geri alınamaz.", 15, c = p.sub) },
         confirmButton = { TextButton({ Store.delNote(init.id); askDel = false; onClose() }) { T("Sil", 17, FontWeight.SemiBold, p.red) } },
         dismissButton = { TextButton({ askDel = false }) { T("Vazgeç", 17, c = p.accent) } }
     )
+}
+
+@Composable
+fun JournalScreen(onClose: () -> Unit) {
+    val p = LocalPal.current
+    val ctx = LocalContext.current
+    BackHandler(onBack = onClose)
+    var a by remember { mutableStateOf("") }
+    var b by remember { mutableStateOf("") }
+    var c by remember { mutableStateOf("") }
+    var lock by remember { mutableStateOf(false) }
+    val dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("d MMMM", TR))
+    Overlay {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                .verticalScroll(rememberScrollState()).padding(20.dp)
+        ) {
+            Row(Modifier.fillMaxWidth()) {
+                T("Vazgeç", 17, c = p.accent, m = Modifier.clickable(onClick = onClose).padding(vertical = 8.dp))
+                Spacer(Modifier.weight(1f))
+                T("Kaydet", 17, FontWeight.SemiBold, p.accent, Modifier.clickable {
+                    if (a.isNotBlank() || b.isNotBlank() || c.isNotBlank()) {
+                        val body = "Gurur duyduğum:\n$a\n\nBeni zorlayan:\n$b\n\nYarın için hedefim:\n$c"
+                        val id = Store.saveNote(Note(0, "Günlük · $dateStr", body, lock))
+                        Toast.makeText(ctx, if (id >= 0) "Günlüğe kaydedildi" else "Kaydedilemedi", Toast.LENGTH_SHORT).show()
+                    }
+                    onClose()
+                }.padding(vertical = 8.dp))
+            }
+            LargeTitle("Akşam günlüğü", dateStr)
+            Gap(8)
+            T("Bugün neyle gurur duydum?", 16, FontWeight.SemiBold)
+            Gap(6)
+            Field(a, { a = it }, "Küçük de olsa…", singleLine = false, minLines = 3)
+            Gap(16)
+            T("Beni ne zorladı?", 16, FontWeight.SemiBold)
+            Gap(6)
+            Field(b, { b = it }, "Ne hissettim, ne tetikledi?", singleLine = false, minLines = 3)
+            Gap(16)
+            T("Yarın için tek hedefim", 16, FontWeight.SemiBold)
+            Gap(6)
+            Field(c, { c = it }, "Tek bir şey…", singleLine = false, minLines = 2)
+            if (Store.hasPin()) {
+                Gap(12)
+                SwitchRow("Kilitli arşive kaydet", "Günlük şifreli saklanır", lock) { lock = it }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppLockScreen() {
+    val ctx = LocalContext.current
+    val act = ctx as? FragmentActivity
+    val haptic = LocalHapticFeedback.current
+    var pin by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf("PIN'ini gir") }
+    val p = LocalPal.current
+    val bioOk = Store.bool("bio", false) && Bio.available(ctx)
+    LaunchedEffect(Unit) {
+        if (bioOk && act != null && Store.lockRemaining() == 0L) Bio.prompt(act) { UiState.appLocked = false }
+    }
+    Overlay {
+        PinPad(
+            title = "Kilitli", sub = info, pin = pin, bad = bad,
+            bottomLeft = {
+                if (bioOk && act != null) T("Biyometrik", 13, FontWeight.SemiBold, p.accent,
+                    Modifier.clickable { Bio.prompt(act) { UiState.appLocked = false } }, align = TextAlign.Center)
+            },
+            onDigit = { d ->
+                if (pin.length < 6) {
+                    val np = pin + d
+                    pin = np
+                    bad = false
+                    if (np.length == 6) {
+                        when (Store.checkPin(np, false)) {
+                            0 -> UiState.appLocked = false
+                            1 -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                bad = true; pin = ""
+                                info = "Yanlış PIN · ${Store.attemptsLeft()} hak kaldı"
+                            }
+                            else -> {
+                                bad = true; pin = ""
+                                info = "Çok fazla deneme. ${Store.lockRemaining() / 1000 + 1} sn bekle"
+                            }
+                        }
+                    }
+                }
+            },
+            onDel = { pin = pin.dropLast(1) }
+        )
+    }
 }
 
 @Composable
@@ -292,7 +402,7 @@ fun PinUnlock() {
             m = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().clickable { askReset = true }.padding(20.dp))
     }
     if (askReset) AlertDialog(
-        onDismissRequest = { askReset = false }, shape = RoundedCornerShape(26.dp), containerColor = p.card,
+        onDismissRequest = { askReset = false }, shape = RoundedCornerShape(26.dp), containerColor = p.solid,
         title = { T("Arşiv sıfırlansın mı?", 20, FontWeight.Bold) },
         text = { T("PIN kurtarılamaz. Sıfırlarsan tüm kilitli notlar kalıcı olarak silinir ve yeni bir PIN belirlersin.", 15, c = p.sub) },
         confirmButton = { TextButton({ Store.resetVault(); askReset = false }) { T("Sil ve sıfırla", 17, FontWeight.SemiBold, p.red) } },
